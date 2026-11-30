@@ -37,11 +37,12 @@ in order, and each sees the workbook as the earlier ops left it.
 values). A bad op fails the call with the workbook untouched.
 
 **Excel can't undo automation.** Ctrl+Z won't undo these edits, and running
-them clears Excel's undo history. If an op fails part-way through a batch, the
-cell contents (values and formulas) that earlier ops overwrote are written back.
-Formatting and structure (sheets, rows, columns, tables, charts, pivots, names)
-are not; the error lists those ops in `not_rolled_back`. Before a risky change
-to data the user cares about, read it first, or ask them to save a copy.
+them clears Excel's undo history. If an op fails part-way, the batch stops:
+the error lists the ops that applied in `applied` (the failing op may be
+partly applied too). Then either fix the failing op and send it with the ops
+after it, or call `excel_write(command="restore")` to put the workbook back as
+it was before the batch and send a corrected batch. Restore works until the
+next `excel_exec` on that workbook, and writes no file.
 
 ### Cells
 

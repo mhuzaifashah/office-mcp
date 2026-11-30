@@ -170,7 +170,7 @@ Large results are truncated with a note saying how to narrow the request.
 
 Edit the Excel workbook: apply a list of ops in order.
 
-Each op is {"op": "<name>", ...fields}, addressed by sheet (default: active) and range (A1 address). Every op is checked before any runs. Excel can't undo automated edits (Ctrl+Z won't work), so if an op fails part-way the cell contents earlier ops overwrote are written back; formatting and structural changes are not, and the error lists them in not_rolled_back.
+Each op is {"op": "<name>", ...fields}, addressed by sheet (default: active) and range (A1 address). Every op is checked before any runs. Excel can't undo automated edits (Ctrl+Z won't work). If an op fails part-way, the batch stops: the error lists the ops that applied, and excel_write(command="restore") can put the workbook back as it was before the batch.
 
 Common ops: write, fill_formula, clear, format, sort, autofit, insert_rows, add_sheet, create_table, create_chart, create_pivot, pivot_add_field, cond_format.
 The full op list with required fields is in excel_read(command="guide").
@@ -208,12 +208,13 @@ Open, create, save or export an Excel workbook.
 - save: save the workbook to its current file.
 - save_as (path, overwrite): save as .xlsx, .xlsm or .xlsb.
 - export_pdf (path, sheet, overwrite): a PDF of the workbook or one sheet.
+- restore: after a failed excel_exec, put the workbook back as it was before that batch (available until the next excel_exec on it; writes no file).
 
 Writing only works inside the folders the server was configured to allow; otherwise it fails with path_not_allowed. Edits go through excel_exec, not this tool.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `command` | `open` \| `new` \| `save` \| `save_as` \| `export_pdf` | yes | What to do. |
+| `command` | `open` \| `new` \| `save` \| `save_as` \| `export_pdf` \| `restore` | yes | What to do. |
 | `path` | string | no | Local file path: the workbook to open (open), or the target file (save_as, export_pdf). |
 | `overwrite` | boolean | no | Replace an existing file (save_as, export_pdf). |
 | `sheet` | string | no | Export only this sheet (export_pdf). |

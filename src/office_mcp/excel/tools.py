@@ -49,7 +49,7 @@ ReadCommand = Literal[
 ]
 READ_COMMANDS: tuple[str, ...] = ReadCommand.__args__  # type: ignore[attr-defined]
 
-WriteCommand = Literal["open", "new", "save", "save_as", "export_pdf"]
+WriteCommand = Literal["open", "new", "save", "save_as", "export_pdf", "restore"]
 WRITE_COMMANDS: tuple[str, ...] = WriteCommand.__args__  # type: ignore[attr-defined]
 
 _MORE_HINT = (
@@ -110,8 +110,10 @@ def _error(exc: BaseException) -> CallToolResult:
         details = dict(getattr(exc, "details", None) or {})
         if details.get("failure") and hint in (_OP_HINT, _EXCEL_ERROR_HINT):
             hint = (
-                "Fix the failing op (failure.index) and resend the batch. Check rolled_back "
-                "and not_rolled_back first: changes listed there are still in the workbook."
+                "The ops in `applied` changed the workbook, and the failing op may be partly "
+                "applied. Either fix the failing op (failure.index) and send it with the ops "
+                'after it, or call excel_write(command="restore") to put the workbook back '
+                "as it was before this batch, then send a corrected batch."
             )
         return response.error_result(
             code, str(exc), retryable=retryable, hint=hint, details=details or None
@@ -431,9 +433,9 @@ Edit the Excel workbook: apply a list of ops in order.
 
 Each op is {"op": "<name>", ...fields}, addressed by sheet (default: active) and range \
 (A1 address). Every op is checked before any runs. Excel can't undo automated edits \
-(Ctrl+Z won't work), so if an op fails part-way the cell contents earlier ops overwrote are \
-written back; formatting and structural changes are not, and the error lists them in \
-not_rolled_back.
+(Ctrl+Z won't work). If an op fails part-way, the batch stops: the error lists the ops \
+that applied, and excel_write(command="restore") can put the workbook back as it was \
+before the batch.
 
 Common ops: write, fill_formula, clear, format, sort, autofit, insert_rows, add_sheet, \
 create_table, create_chart, create_pivot, pivot_add_field, cond_format.
@@ -455,6 +457,8 @@ Open, create, save or export an Excel workbook.
 - save: save the workbook to its current file.
 - save_as (path, overwrite): save as .xlsx, .xlsm or .xlsb.
 - export_pdf (path, sheet, overwrite): a PDF of the workbook or one sheet.
+- restore: after a failed excel_exec, put the workbook back as it was before that batch \
+(available until the next excel_exec on it; writes no file).
 
 Writing only works inside the folders the server was configured to allow; otherwise it \
 fails with path_not_allowed. Edits go through excel_exec, not this tool."""

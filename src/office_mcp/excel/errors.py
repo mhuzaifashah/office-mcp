@@ -40,8 +40,8 @@ class NotFoundError(ExcelError):
 class ExcelOpError(ExcelError):
     """A malformed command or op, or a batch that failed part-way.
 
-    A failed batch sets `failure` (index, op, error), `ops_run`, and what was
-    restored (`rolled_back`, `not_rolled_back`).
+    A failed batch sets `failure` (index, op, error), `ops_run`, `applied`,
+    and `restore_available` when a restore point was kept.
     """
 
     def __init__(self, message: str, **details: Any) -> None:

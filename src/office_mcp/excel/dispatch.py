@@ -9,10 +9,11 @@ own undo history). A batch therefore:
 
 1. checks every op (name, required fields, allowed values) before changing
    anything, so a malformed op fails with the workbook untouched;
-2. saves the cell contents (values and formulas) an op is about to overwrite;
-3. when an op fails part-way, writes those contents back in reverse order and
-   reports which earlier ops it could not undo (formatting and structure:
-   sheets, rows, tables, charts, pivots, names).
+2. stops at the first op that fails and reports which ops already applied,
+   so the agent can fix that op and send only the rest;
+3. tells a restore point (see `restore.py`), when the service passes one,
+   which sheets each op touches, so `excel_write(command="restore")` can put
+   the workbook back to how it was before the batch.
 """
 
 from __future__ import annotations
@@ -25,13 +26,10 @@ from typing import Any
 from .constants import CHART_TYPE_MAP
 from .controller import ExcelController, ExcelError
 from .errors import ExcelOpError, NotFoundError
+from .restore import RestorePoint, note_op, note_rename
 from .session import controller_for, open_books
 
 __all__ = ["OPS", "READS", "dispatch_read", "run_batch", "validate_ops"]
-
-# Largest area whose contents a batch saves for rollback. Bigger writes still
-# run, but are reported as not restorable if a later op fails.
-_MAX_SAVED_CELLS = 1_000_000
 
 # Most cells one `read` returns before it asks the agent to narrow the range.
 _MAX_READ_CELLS = 20_000
@@ -321,9 +319,7 @@ def dispatch_read(book: Any, command: str, params: dict[str, Any]) -> Any:
 class OpSpec:
     """One edit op.
 
-    `run(ctrl, op)` applies it. `saves(ctrl, op)` names the areas whose cell
-    contents it may overwrite, as `(sheet, address)` pairs; ops without it
-    change formatting or structure, which a failed batch can't restore.
+    `run(ctrl, op)` applies it.
     """
 
     run: Callable[[ExcelController, dict[str, Any]], Any]
@@ -331,7 +327,6 @@ class OpSpec:
     optional: tuple[str, ...] = ()
     choices: dict[str, tuple[str, ...]] = field(default_factory=dict)
     colors: tuple[str, ...] = ()
-    saves: Callable[[ExcelController, dict[str, Any]], list[tuple[str, str]]] | None = None
 
 
 def _s(ctrl: ExcelController, op: dict[str, Any]) -> str:
@@ -353,35 +348,6 @@ def _need_pivot(ctrl: ExcelController, name: str) -> str:
     return name
 
 
-# Areas each content op may overwrite.
-
-
-def _area_of_write(ctrl: ExcelController, op: dict[str, Any]) -> list[tuple[str, str]]:
-    sheet = _s(ctrl, op)
-    rng = ctrl.book.sheets[sheet].range(op["range"])
-    rows, cols = _shape(op["values"])
-    rows = max(rows, int(rng.rows.count))
-    cols = max(cols, int(rng.columns.count))
-    return [(sheet, str(rng[0, 0].resize(rows, cols).address))]
-
-
-def _area_of_range(ctrl: ExcelController, op: dict[str, Any]) -> list[tuple[str, str]]:
-    sheet = _s(ctrl, op)
-    return [(sheet, str(ctrl._resolve_range(sheet, op["range"], clip_to_used=True).address))]
-
-
-def _area_of_replace(ctrl: ExcelController, op: dict[str, Any]) -> list[tuple[str, str]]:
-    sheet = _s(ctrl, op)
-    if op.get("range"):
-        return _area_of_range(ctrl, op)
-    return [(sheet, str(ctrl.book.sheets[sheet].api.UsedRange.Address))]
-
-
-def _area_of_fill(ctrl: ExcelController, op: dict[str, Any]) -> list[tuple[str, str]]:
-    sheet = _s(ctrl, op)
-    return [(sheet, str(ctrl.book.sheets[sheet].range(op["range"]).address))]
-
-
 def _sheet_rel(ctrl: ExcelController, op: dict[str, Any], key: str) -> str | None:
     return _sheet_name(ctrl, op[key]) if op.get(key) else None
 
@@ -395,25 +361,21 @@ OPS: dict[str, OpSpec] = {
         lambda c, o: c.range_write(_s(c, o), o["range"], _as_rows(o["values"])),
         ("range", "values"),
         ("sheet",),
-        saves=_area_of_write,
     ),
     "fill_formula": OpSpec(
         lambda c, o: c.range_fill_formula(_s(c, o), o["range"], o["formula"]),
         ("range", "formula"),
         ("sheet",),
-        saves=_area_of_fill,
     ),
     "clear": OpSpec(
         lambda c, o: c.range_clear(_s(c, o), o["range"], bool(o.get("contents_only"))),
         ("range",),
         ("sheet", "contents_only"),
-        saves=_area_of_range,
     ),
     "replace": OpSpec(
         lambda c, o: c.range_replace(_s(c, o), o["find"], o["text"], o.get("range")),
         ("find", "text"),
         ("sheet", "range"),
-        saves=_area_of_replace,
     ),
     "sort": OpSpec(
         lambda c, o: c.range_sort(
@@ -426,7 +388,6 @@ OPS: dict[str, OpSpec] = {
         ),
         ("range",),
         ("sheet", "key_column", "ascending", "has_header", "custom_order"),
-        saves=_area_of_range,
     ),
     "format": OpSpec(
         lambda c, o: c.range_format(
@@ -845,53 +806,39 @@ def _bad(index: int, op: Any, message: str) -> ExcelOpError:
         f"op {index}: {message}",
         failure={"index": index, "op": op, "error": message},
         ops_run=0,
-        rolled_back=False,
-        not_rolled_back=[],
+        applied=[],
     )
 
 
 # -- the batch -------------------------------------------------------------------
 
 
-@dataclass
-class _Saved:
-    sheet: str
-    address: str
-    prop: str
-    contents: Any
+def _sheets_of(ctrl: ExcelController, op: dict[str, Any]) -> list[str]:
+    """The sheets `op` works on (the active one when it takes a sheet and names none)."""
+    spec = OPS[op["op"]]
+    names: list[str] = []
+    if "sheet" in spec.required or "sheet" in spec.optional:
+        names.append(_sheet_name(ctrl, op.get("sheet")))
+    if op.get("dest_sheet"):
+        names.append(_sheet_name(ctrl, op["dest_sheet"]))
+    if op.get("table"):
+        names.append(_table_sheet(ctrl, op["table"]))
+    for key, listing in (("chart", ctrl.chart_list), ("pivot", ctrl.pivot_list)):
+        if op.get(key):
+            want = str(op[key]).lower()
+            names += [str(x["sheet"]) for x in listing() if str(x["name"]).lower() == want]
+    return names
 
 
-def _save(ctrl: ExcelController, areas: list[tuple[str, str]]) -> list[_Saved] | None:
-    """Current contents of `areas`, or None when one is too large to keep."""
-    saved: list[_Saved] = []
-    for sheet, address in areas:
-        rng = ctrl.book.sheets[sheet].range(address).api
-        if int(rng.Count) > _MAX_SAVED_CELLS:
-            return None
-        try:
-            saved.append(_Saved(sheet, address, "Formula2", rng.Formula2))
-        except Exception:  # noqa: BLE001 - Excel before 365 has no Formula2
-            saved.append(_Saved(sheet, address, "Formula", rng.Formula))
-    return saved
-
-
-def _restore(ctrl: ExcelController, saved: list[_Saved]) -> bool:
-    ok = True
-    for item in reversed(saved):
-        try:
-            rng = ctrl.book.sheets[item.sheet].range(item.address).api
-            setattr(rng, item.prop, item.contents)
-        except Exception:  # noqa: BLE001 - keep restoring the rest
-            ok = False
-    return ok
-
-
-def run_batch(book: Any, ops: list[dict[str, Any]]) -> dict[str, Any]:
-    """Apply `ops` in order. On failure, restore saved cell contents and raise.
+def run_batch(
+    book: Any, ops: list[dict[str, Any]], *, point: RestorePoint | None = None
+) -> dict[str, Any]:
+    """Apply `ops` in order; stop at the first failure and raise.
 
     The raised error carries `details`: `failure` (index, op, error),
-    `ops_run`, `rolled_back` (True when every applied op's changes were
-    undone) and `not_rolled_back` (indices of applied ops whose changes stay).
+    `ops_run`, and `applied` (indices of the ops that changed the workbook;
+    the failing op itself may be partly applied). With a restore `point`,
+    each op first records the sheets it touches.
     """
     warnings = validate_ops(ops)
     ctrl = controller_for(book)
@@ -900,32 +847,25 @@ def run_batch(book: Any, ops: list[dict[str, Any]]) -> dict[str, Any]:
     # the call would hang. Alerts go back to the user's setting afterwards.
     alerts = app_api.DisplayAlerts
     app_api.DisplayAlerts = False
-    saved: list[_Saved] = []
-    unrestorable: list[int] = []
     outputs: list[dict[str, Any]] = []
     try:
         for i, op in enumerate(ops):
             spec = OPS[op["op"]]
             try:
-                if spec.saves is not None:
-                    kept = _save(ctrl, spec.saves(ctrl, op))
-                    if kept is None:
-                        unrestorable.append(i)
-                    else:
-                        saved.extend(kept)
-                else:
-                    unrestorable.append(i)
+                renaming = None
+                if point is not None:
+                    note_op(point, ctrl, op, _sheets_of)
+                    if op["op"] == "rename_sheet":
+                        renaming = _sheet_name(ctrl, op["sheet"])
                 result = _strip(spec.run(ctrl, op))
-            except Exception as exc:  # noqa: BLE001 - every failure is reported and undone
-                if unrestorable and unrestorable[-1] == i:
-                    unrestorable.pop()  # the failing op itself made no change we know of
-                restored = _restore(ctrl, saved)
+                if point is not None and renaming is not None:
+                    note_rename(point, renaming, str(op["name"]))
+            except Exception as exc:  # noqa: BLE001 - every failure is reported
                 message = com_message(exc) if _is_com_error(exc) else str(exc)
                 details = {
                     "failure": {"index": i, "op": op, "error": message},
                     "ops_run": i,
-                    "rolled_back": restored and not unrestorable,
-                    "not_rolled_back": unrestorable,
+                    "applied": list(range(i)),
                 }
                 err = exc if isinstance(exc, ExcelError) else ExcelOpError(message)
                 if isinstance(err, ExcelOpError):

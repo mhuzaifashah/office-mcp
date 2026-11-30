@@ -12,8 +12,9 @@ from typing import Any
 
 from ..comthread import ComThread, Runner, call_timeout_from_env
 from ..paths import PathNotAllowed, SavePolicy, reject_nonlocal
+from . import restore as _restore
 from . import snapshot as _snapshot
-from .dispatch import com_message, dispatch_read, run_batch
+from .dispatch import com_message, dispatch_read, run_batch, validate_ops
 from .errors import ExcelBusyError, ExcelError, ExcelOpError
 from .session import _xw, find_book, open_books, running_apps
 
@@ -48,6 +49,9 @@ class ExcelService:
             closed_error=ExcelError,
             timeout=call_timeout_from_env("OFFICE_MCP_CALL_TIMEOUT"),
         )
+        # The restore point of each workbook's last failed batch, by full name.
+        # Only touched on the COM thread.
+        self._points: dict[str, _restore.RestorePoint] = {}
 
     def _run(self, fn: Any) -> Any:
         def job() -> Any:
@@ -62,6 +66,9 @@ class ExcelService:
         return self._runner.run(job)
 
     def close(self) -> None:
+        for point in self._points.values():
+            _restore.discard(point)
+        self._points.clear()
         shutdown = getattr(self._runner, "shutdown", None)
         if shutdown is not None:
             shutdown()
@@ -72,7 +79,26 @@ class ExcelService:
         return self._run(lambda: dispatch_read(find_book(workbook), command, params))
 
     def exec(self, ops: list[dict[str, Any]], *, workbook: str | None = None) -> dict[str, Any]:
-        return self._run(lambda: run_batch(find_book(workbook), ops))
+        """Run a batch. A failed batch keeps a restore point until the next batch."""
+
+        def job() -> dict[str, Any]:
+            book = find_book(workbook)
+            validate_ops(ops)  # a malformed batch changes nothing: no copy needed
+            key = str(book.api.FullName)
+            _restore.discard(self._points.pop(key, None))
+            point = _restore.create(book)
+            try:
+                out = run_batch(book, ops, point=point)
+            except Exception as exc:
+                self._points[key] = point
+                details = getattr(exc, "details", None)
+                if isinstance(details, dict):
+                    details["restore_available"] = True
+                raise
+            _restore.discard(point)
+            return out
+
+        return self._run(job)
 
     def snapshot(
         self,
@@ -116,9 +142,23 @@ class ExcelService:
         if command == "export_pdf":
             target = self._target(path, command, (".pdf",), overwrite)
             return self._run(lambda: self._export_pdf(find_book(workbook), target, sheet))
+        if command == "restore":
+            return self._run(lambda: self._restore_point(find_book(workbook)))
         raise ExcelOpError(f"unknown write command {command!r}")
 
     # -- write commands ----------------------------------------------------------
+
+    def _restore_point(self, book: Any) -> dict[str, Any]:
+        point = self._points.pop(str(book.api.FullName), None)
+        if point is None:
+            raise ExcelOpError(
+                f"nothing to restore for {book.name}: only the last failed excel_exec batch "
+                "can be restored, until the next excel_exec on that workbook"
+            )
+        try:
+            return _restore.restore(book, point)
+        finally:
+            _restore.discard(point)
 
     def _target(
         self, path: str | None, command: str, extensions: tuple[str, ...], overwrite: bool

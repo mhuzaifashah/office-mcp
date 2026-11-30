@@ -345,10 +345,12 @@ format, sort, and build tables, charts, pivot tables and conditional formats.
 the agent can check its work. The ops are in `excel_read(command="guide")`.
 
 Excel can't undo changes made by automation: Ctrl+Z won't step back through
-the agent's edits, and they clear Excel's undo history. If an edit fails
-part-way through a batch, the cell values and formulas it overwrote are put
-back, but formatting and structural changes (new sheets, rows, tables, charts)
-stay. Save a copy first when the data matters.
+the agent's edits, and they clear Excel's undo history. So before each batch
+the server keeps a temporary copy of the workbook. If an edit fails part-way,
+the batch stops and reports what applied, and `excel_write(command="restore")`
+puts the workbook back as it was before the batch: cells, formatting, sheets,
+tables, charts, pivot tables and names, with the workbook staying open and its
+file untouched. The copy is deleted when a batch succeeds.
 
 ### PowerPoint (preview)
 
@@ -388,7 +390,8 @@ Directory lists in variables are separated by `;`.
 - **Your documents stay yours.** The server edits the open document in place
   and never saves on its own. In Word every call is one undo step, so you can
   step back through what the agent did with Ctrl+Z, and PowerPoint works the
-  same way. Excel has no undo for automated edits; see
+  same way. Excel has no undo for automated edits, but a failed batch can be
+  restored; see
   [Excel (preview)](#excel-preview) and [PowerPoint (preview)](#powerpoint-preview).
 - **No file writes unless you allow a folder.** Saves and PDF exports outside
   `--save-dir` folders are refused.

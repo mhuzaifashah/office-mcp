@@ -2,7 +2,7 @@
 
 Starts its own hidden Excel (never touches the user's workbooks), runs every
 area once (cells, formulas, formatting, tables, charts, pivots, reads, a failed
-batch with rollback, snapshot, save_as, export_pdf), then closes it.
+batch and restore, snapshot, save_as, export_pdf), then closes it.
 
     uv run python scripts/smoke_excel.py
 
@@ -129,20 +129,71 @@ try:
     step("table_data", lambda: s.read("table_data", table="SalesTbl"))
     step("pivots", lambda: s.read("pivots"))
     step("pivot_fields", lambda: s.read("pivot_fields", pivot="SalesPivot"))
-    # rollback: overwrite B2 then fail on a missing table
+    # restore: a failed batch that changes cells, formats, rows, sheets, a chart
+    # and a name, then excel_write(command="restore") puts it all back.
     step(
-        "rollback batch (expected ERR)",
+        "setup for restore",
+        lambda: s.exec(
+            [
+                {"op": "add_sheet", "name": "Calc"},
+                {"op": "write", "sheet": "Calc", "range": "A1", "values": "=Sales!B3*2"},
+                {"op": "add_name", "name": "Rate", "refers_to": "=Sales!$B$2"},
+            ]
+        ),
+    )
+
+    def snapshot_state():
+        def raw():
+            wb = state["book"].api
+            return {
+                "saved": bool(wb.Saved),
+                "fill_A1": wb.Worksheets("Sales").Range("A1").Interior.ColorIndex,
+                "bold_B2": wb.Worksheets("Sales").Range("B2").Font.Bold,
+                "links": wb.LinkSources(1),
+            }
+
+        sheets = [x["name"] for x in s.read("sheets")]
+        return {
+            "sheets": sheets,
+            "cells": {n: s.read("read", sheet=n, formulas=True) for n in sheets},
+            "tables": s.read("tables"),
+            "charts": s.read("charts"),
+            "pivots": s.read("pivots"),
+            "names": s.read("names"),
+            "raw": s._run(raw),
+        }
+
+    s._run(lambda: setattr(state["book"].api, "Saved", True))
+    before = snapshot_state()
+    chart = before["charts"][0]["name"]
+    err = step(
+        "failing batch (expected ERR)",
         lambda: s.exec(
             [
                 {"op": "write", "sheet": "Sales", "range": "B2", "values": 999},
-                {"op": "format", "sheet": "Sales", "range": "B2", "bold": True},
+                {"op": "format", "sheet": "Sales", "range": "A1:D1", "fill": "#FF0000"},
+                {"op": "insert_rows", "sheet": "Sales", "range": "3:3"},
+                {"op": "add_sheet", "name": "Extra"},
+                {"op": "rename_sheet", "sheet": "Pivot", "name": "PivotX"},
+                {"op": "delete_chart", "chart": chart},
+                {"op": "update_name", "name": "Rate", "refers_to": "=Sales!$C$2"},
                 {"op": "table_style", "table": "Nope", "style": "TableStyleLight1"},
             ]
         ),
     )
-    r = step("B2 restored?", lambda: s.read("read", sheet="Sales", range="B2"))
-    results.append(isinstance(r, dict) and r["values"] == [[120]])
-    print("   B2 restored to 120:", results[-1])
+    results[-1] = "restore_available': True" in str(err)
+    print("   restore offered:", results[-1])
+    step("restore", lambda: s.write("restore"))
+    after = snapshot_state()
+    same = {k: before[k] == after[k] for k in before}
+    results.append(all(same.values()))
+    print("   identical after restore:", same)
+    if not all(same.values()):
+        for k, ok in same.items():
+            if not ok:
+                print(f"   {k}: before={before[k]}\n   {k}: after ={after[k]}")
+    r = step("restore twice is refused (expected ERR)", lambda: s.write("restore"))
+    results[-1] = "nothing to restore" in str(r)
     shots = step(
         "snapshot",
         lambda: [
@@ -180,4 +231,4 @@ finally:
     s.close()
 print("output folder:", out_dir)
 # Two steps fail on purpose (the rollback batch and the save outside the folder).
-print("unexpected failures:", results.count(False) - 2)
+print("unexpected failures:", results.count(False) - 1)  # save_as outside dir

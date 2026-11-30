@@ -1,4 +1,4 @@
-"""Excel batches: every op is checked first; a failure restores cell contents."""
+"""Excel batches: every op is checked first; a failure stops and reports what applied."""
 
 from __future__ import annotations
 
@@ -7,11 +7,12 @@ import pytest
 from office_mcp.excel import dispatch
 from office_mcp.excel.dispatch import OpSpec, run_batch, validate_ops
 from office_mcp.excel.errors import ExcelError, ExcelOpError, NotFoundError
+from office_mcp.excel.restore import RestorePoint
 
 
 @pytest.fixture
 def fake_ops(monkeypatch, book):
-    """Three test ops: `set` (restorable), `struct` (not restorable), `boom` (fails)."""
+    """Test ops: `set` (writes a cell), `struct` (structural), `boom` (fails)."""
 
     def set_cell(c, o):
         sheet = dispatch._sheet_name(c, o.get("sheet"))
@@ -24,12 +25,7 @@ def fake_ops(monkeypatch, book):
     monkeypatch.setitem(
         dispatch.OPS,
         "set",
-        OpSpec(
-            set_cell,
-            ("range", "value"),
-            ("sheet",),
-            saves=lambda c, o: [(dispatch._sheet_name(c, o.get("sheet")), o["range"])],
-        ),
+        OpSpec(set_cell, ("range", "value"), ("sheet",)),
     )
     monkeypatch.setitem(dispatch.OPS, "struct", OpSpec(lambda c, o: book.events.append("struct")))
     monkeypatch.setitem(dispatch.OPS, "boom", OpSpec(boom))
@@ -41,7 +37,7 @@ def test_a_good_batch_reports_outputs_without_success_noise(book, fake_ops):
     assert book.sheets["Data"].cells == {"A1": 1}
 
 
-def test_failure_restores_overwritten_cells(book, fake_ops):
+def test_failure_stops_and_reports_the_applied_ops(book, fake_ops):
     book.sheets["Data"].cells["A1"] = "before"
     with pytest.raises(ExcelError) as info:
         run_batch(
@@ -50,28 +46,18 @@ def test_failure_restores_overwritten_cells(book, fake_ops):
                 {"op": "set", "range": "A1", "value": "after"},
                 {"op": "set", "range": "B2", "value": 5},
                 {"op": "boom"},
+                {"op": "set", "range": "C3", "value": "never"},
             ],
         )
-    assert book.sheets["Data"].cells == {"A1": "before", "B2": ""}
+    # Nothing is undone here (that's the restore point's job), and nothing after runs.
+    assert book.sheets["Data"].cells == {"A1": "after", "B2": 5}
     details = info.value.details
     assert details["failure"]["index"] == 2
     assert details["ops_run"] == 2
-    assert details["rolled_back"] is True
-    assert details["not_rolled_back"] == []
+    assert details["applied"] == [0, 1]
 
 
-def test_failure_after_a_structural_op_says_what_stays(book, fake_ops):
-    with pytest.raises(ExcelError) as info:
-        run_batch(
-            book, [{"op": "struct"}, {"op": "set", "range": "A1", "value": 1}, {"op": "boom"}]
-        )
-    details = info.value.details
-    assert details["rolled_back"] is False
-    assert details["not_rolled_back"] == [0]
-    assert book.sheets["Data"].cells == {"A1": ""}
-
-
-def test_a_missing_sheet_is_not_found_and_still_rolls_back(book, fake_ops):
+def test_a_missing_sheet_is_not_found_and_reports_what_applied(book, fake_ops):
     with pytest.raises(NotFoundError) as info:
         run_batch(
             book,
@@ -82,7 +68,57 @@ def test_a_missing_sheet_is_not_found_and_still_rolls_back(book, fake_ops):
         )
     assert info.value.kind == "sheet"
     assert info.value.details["failure"]["index"] == 1
-    assert book.sheets["Data"].cells == {"A1": ""}
+    assert info.value.details["applied"] == [0]
+
+
+def _point(book):
+    return RestorePoint(
+        book_key=book.fullname,
+        path="C:\\tmp\\before.xlsx",
+        sheets=[s.name for s in book.sheets],
+        active_sheet="Data",
+        saved=True,
+        calc_mode=None,
+    )
+
+
+def test_the_restore_point_learns_which_sheets_ops_touch(book, fake_ops):
+    point = _point(book)
+    run_batch(
+        book,
+        [
+            {"op": "set", "range": "A1", "value": 1},  # the active sheet
+            {"op": "set", "sheet": "notes", "range": "A1", "value": 2},
+        ],
+        point=point,
+    )
+    assert point.touched == {"Data", "Notes"}
+    assert point.all_sheets is False
+
+
+def test_a_structural_op_marks_every_sheet(book, fake_ops, monkeypatch):
+    monkeypatch.setitem(dispatch.OPS, "insert_rows", OpSpec(lambda c, o: None, ("range",)))
+    point = _point(book)
+    run_batch(book, [{"op": "insert_rows", "range": "2:2"}], point=point)
+    assert point.all_sheets is True
+
+
+def test_the_restore_point_follows_renames(book, fake_ops, monkeypatch):
+    def rename(c, o):
+        c.book.sheets[dispatch._sheet_name(c, o["sheet"])].name = o["name"]
+
+    monkeypatch.setitem(dispatch.OPS, "rename_sheet", OpSpec(rename, ("sheet", "name")))
+    point = _point(book)
+    run_batch(
+        book,
+        [
+            {"op": "rename_sheet", "sheet": "Notes", "name": "Memo"},
+            {"op": "rename_sheet", "sheet": "Memo", "name": "Final"},
+        ],
+        point=point,
+    )
+    assert point.renames == {"Final": "Notes"}
+    assert point.original("Final") == "Notes"
 
 
 def test_sheet_names_match_without_case(book, fake_ops):
