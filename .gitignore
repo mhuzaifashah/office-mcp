@@ -21,3 +21,6 @@ memory/
 
 # Retired frontends kept locally for reference (not shipped)
 archive/
+
+# live agent test kit: machine-specific paths, kept local
+evals/
