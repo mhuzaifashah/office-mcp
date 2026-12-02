@@ -1,11 +1,11 @@
 [project]
 name = "msoffice-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP servers for live Microsoft Office (Word, Excel, PowerPoint) control over COM"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-keywords = ["mcp", "model-context-protocol", "microsoft-word", "word", "office", "com", "automation", "ai-agents", "claude", "windows"]
+keywords = ["mcp", "model-context-protocol", "microsoft-word", "microsoft-excel", "microsoft-powerpoint", "word", "excel", "powerpoint", "office", "com", "automation", "ai-agents", "claude", "windows"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",

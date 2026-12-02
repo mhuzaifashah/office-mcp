@@ -37,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="msoffice-mcp",
         description=(
-            "MCP server for live Microsoft Office (Word today; Excel and PowerPoint next). "
+            "MCP server for live Microsoft Office: Word, Excel and PowerPoint. "
             "Talks MCP over stdio; add it to your MCP client rather than running it by hand."
         ),
     )

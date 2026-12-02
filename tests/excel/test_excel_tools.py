@@ -141,11 +141,11 @@ def test_read_only_hides_edit_tools():
     assert anyio.run(go) == ["excel_read", "excel_snapshot"]
 
 
-def test_excel_is_opt_in():
+def test_excel_is_on_by_default_and_can_be_left_out():
     async def go(config):
         async with Client(build_server(config)) as client:
             return sorted(t.name for t in (await client.list_tools()).tools)
 
-    assert not any(n.startswith("excel_") for n in anyio.run(go, ServerConfig()))
-    both = anyio.run(go, ServerConfig(apps=("word", "excel")))
-    assert {"excel_read", "word_read"} <= set(both)
+    assert {"excel_read", "word_read"} <= set(anyio.run(go, ServerConfig()))
+    word_only = anyio.run(go, ServerConfig(apps=("word",)))
+    assert not any(n.startswith("excel_") for n in word_only)

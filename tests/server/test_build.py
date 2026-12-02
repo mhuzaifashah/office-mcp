@@ -109,10 +109,14 @@ def test_toolsets_are_closed_when_the_server_stops():
     assert toolset.closed
 
 
-def test_default_build_loads_the_word_toolset():
+def test_default_build_loads_every_app():
     server = build_server(ServerConfig())
 
     async def check(client):
         return sorted(t.name for t in (await client.list_tools()).tools)
 
-    assert _run(server, check) == ["word_exec", "word_read", "word_snapshot", "word_write"]
+    assert _run(server, check) == sorted(
+        f"{app}_{tool}"
+        for app in ("word", "excel", "ppt")
+        for tool in ("read", "exec", "snapshot", "write")
+    )

@@ -12,8 +12,8 @@ APP_NAMES: tuple[str, ...] = ("word", "excel", "ppt")
 IMPLEMENTED_APPS: tuple[str, ...] = ("word", "excel", "ppt")
 
 # Apps enabled when `--apps` isn't given. An app joins this list once it has
-# passed a live agent test; until then it is opt-in (`--apps word,excel`).
-DEFAULT_APPS: tuple[str, ...] = ("word",)
+# passed a live agent test (Excel and PowerPoint did in 0.1.1).
+DEFAULT_APPS: tuple[str, ...] = ("word", "excel", "ppt")
 
 # Claude Code cuts tool output at about 25,000 tokens (MAX_MCP_OUTPUT_TOKENS)
 # and warns above 10,000. 60,000 characters is roughly 15,000 tokens of JSON,

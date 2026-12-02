@@ -2,11 +2,11 @@
 
 An MCP server that lets AI agents work in the Microsoft Office apps open on
 your Windows PC. It edits the document you have open right now, not a copy of
-the file. You watch the changes appear, and each change the agent makes is a
-single Ctrl+Z.
+the file. You watch the changes appear. In Word and PowerPoint each change the
+agent makes is a single Ctrl+Z; in Excel a failed change can be restored.
 
-Word is supported today. Excel and PowerPoint are in preview: turn them on
-with `--apps word,excel,ppt`.
+It works with Word, Excel and PowerPoint. All three are on by default; to
+expose fewer, pass `--apps` (for example `--apps word`).
 
 **What an agent can do in Word**
 
@@ -17,12 +17,22 @@ with `--apps word,excel,ppt`.
 - Render pages as images to check the layout the way you see it.
 - Save, save as, or export to PDF, but only into folders you allow.
 
+**In Excel and PowerPoint**
+
+- Excel: read, find and write cells and formulas, format, sort, and build
+  tables, charts, pivot tables and conditional formats. A failed batch can be
+  restored to how the workbook was before it.
+- PowerPoint: build and edit slides, text, shapes, pictures, tables, charts and
+  speaker notes. Each batch is one undo step.
+- Both render what they changed as images, so the agent can check its work.
+
 ## Requirements
 
-- Windows with the desktop version of Microsoft Word installed.
+- Windows with the desktop version of Microsoft Office (Word, Excel, PowerPoint).
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs
   Python and the server for you.
-- Optional: Microsoft Excel, used by Word to insert charts.
+- Excel and PowerPoint, if you want the agent to use them. Word also uses
+  Excel to insert charts.
 
 The server is a Windows program. Agents that run in WSL start it through
 Windows; see [Agents running in WSL](#agents-running-in-wsl).
@@ -335,10 +345,9 @@ Agents learn the ops from the built-in guide: `word_read(command="guide")`,
 also served as the `office-mcp://word/guide` resource. All parameters are in
 the [tool reference](https://github.com/mhuzaifashah/office-mcp/blob/main/docs/tool-reference.md).
 
-### Excel (preview)
+### Excel
 
-Add `excel` to `--apps` (for example `"args": ["msoffice-mcp", "--apps", "word,excel"]`)
-to get `excel_read`, `excel_exec`, `excel_snapshot` and `excel_write`. They work
+The Excel tools are `excel_read`, `excel_exec`, `excel_snapshot` and `excel_write`. They work
 on the workbooks open in Excel: read and find cells, write values and formulas,
 format, sort, and build tables, charts, pivot tables and conditional formats.
 `excel_snapshot` renders a range with its row numbers and column letters, so
@@ -352,10 +361,9 @@ puts the workbook back as it was before the batch: cells, formatting, sheets,
 tables, charts, pivot tables and names, with the workbook staying open and its
 file untouched. The copy is deleted when a batch succeeds.
 
-### PowerPoint (preview)
+### PowerPoint
 
-Add `ppt` to `--apps` to get `ppt_read`, `ppt_exec`, `ppt_snapshot` and
-`ppt_write`. They work on the presentations open in PowerPoint: add and
+The PowerPoint tools are `ppt_read`, `ppt_exec`, `ppt_snapshot` and `ppt_write`. They work on the presentations open in PowerPoint: add and
 arrange slides, fill placeholders, write and format text, add shapes, pictures,
 tables, charts and connectors, and edit speaker notes. `ppt_snapshot` renders
 slides with each shape outlined and labelled with its id, which is how the
@@ -374,7 +382,7 @@ Directory lists in variables are separated by `;`.
 
 | Flag | Variable | Default | Meaning |
 | --- | --- | --- | --- |
-| `--apps LIST` | `OFFICE_MCP_APPS` | `word` | Apps to expose, comma-separated |
+| `--apps LIST` | `OFFICE_MCP_APPS` | `word,excel,ppt` | Apps to expose, comma-separated |
 | `--read-only` | `OFFICE_MCP_READ_ONLY=1` | off | Only the tools that never change a document or file |
 | `--save-dir DIR` | `OFFICE_MCP_SAVE_DIRS` | none | Folders saves and exports may write into; repeatable. None means saving is off |
 | `--image-dir DIR` | `OFFICE_MCP_IMAGE_DIRS` | any local path | Folders images may be inserted from; repeatable |
@@ -392,7 +400,7 @@ Directory lists in variables are separated by `;`.
   step back through what the agent did with Ctrl+Z, and PowerPoint works the
   same way. Excel has no undo for automated edits, but a failed batch can be
   restored; see
-  [Excel (preview)](#excel-preview) and [PowerPoint (preview)](#powerpoint-preview).
+  [Excel](#excel) and [PowerPoint](#powerpoint).
 - **No file writes unless you allow a folder.** Saves and PDF exports outside
   `--save-dir` folders are refused.
 - **Local files only.** Network paths (`\\server\share`) and URLs are refused for
