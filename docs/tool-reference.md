@@ -143,7 +143,7 @@ Start with status (open workbooks, active sheet, selection), then sheets or used
 
 Commands, with the fields they take:
 - Orient: status, sheets, used_range (sheet)
-- Cells: read (sheet, range, formulas) returns rows of values, at most 20,000 cells; find (text, sheet, range, match_case, whole_cell, limit) every matching cell; summary (sheet, range) count/sum/min/max/average/median
+- Cells: read (sheet, range, formulas) returns rows of values, at most 20,000 cells; find (text, sheet, range, match_case, whole_cell, limit) every matching cell; summary (sheet, range) count/sum/min/max/average/median; format (sheet, range) bold, fill, number format ... as displayed, cheaper than a snapshot
 - Objects: tables, table_data (table, visible_only), charts, pivots, pivot_fields (pivot), names, calc_mode
 - guide: addressing and every excel_exec op. Read it once before your first edit.
 
@@ -151,7 +151,7 @@ Large results are truncated with a note saying how to narrow the request.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `command` | `guide` \| `status` \| `sheets` \| `used_range` \| `read` \| `find` \| `summary` \| `tables` \| `table_data` \| `charts` \| `pivots` \| `pivot_fields` \| `names` \| `calc_mode` | yes | What to read. |
+| `command` | `guide` \| `status` \| `sheets` \| `used_range` \| `read` \| `format` \| `find` \| `summary` \| `tables` \| `table_data` \| `charts` \| `pivots` \| `pivot_fields` \| `names` \| `calc_mode` | yes | What to read. |
 | `workbook` | string | no | Workbook file name from excel_read(command="status"); omit for the active one. |
 | `sheet` | string | no | Sheet name; omit for the active sheet. |
 | `range` | string | no | A1 address or defined name (read, summary, find). |

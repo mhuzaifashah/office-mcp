@@ -46,6 +46,45 @@ class ExcelError(Exception):
     """Raised when an Excel operation fails."""
 
 
+def com_message(exc: BaseException) -> str:
+    """Excel's own description of a COM error, else the exception text."""
+    args = getattr(exc, "args", ())
+    if len(args) >= 3 and isinstance(args[2], tuple) and len(args[2]) >= 3 and args[2][2]:
+        return str(args[2][2]).strip()
+    if len(args) >= 2 and isinstance(args[1], str):
+        return args[1]
+    return str(exc)
+
+
+def _untext(rng_api) -> int:
+    """Switch Text-formatted ("@") cells in `rng_api` to General; return how many.
+
+    Excel stores a formula typed into a Text cell as its literal text, so the
+    write "succeeds" but nothing calculates. Common after a CSV import.
+    """
+    fmt = rng_api.NumberFormat  # None when the cells' formats differ
+    if fmt == "@":
+        rng_api.NumberFormat = "General"
+        return int(rng_api.Count)
+    if fmt is not None:
+        return 0
+    changed = 0
+    for cell in rng_api.Cells:
+        if cell.NumberFormat == "@":
+            cell.NumberFormat = "General"
+            changed += 1
+    return changed
+
+
+def _untext_note(count: int) -> dict:
+    if not count:
+        return {}
+    return {
+        "note": f"{count} cell(s) were formatted as Text, which stores formulas as plain "
+        "text; set them to General so the formulas calculate."
+    }
+
+
 class ExcelController:
     """High-level Excel automation controller.
 
@@ -503,15 +542,18 @@ class ExcelController:
             sheet = self.book.sheets[sheet_name]
             start_row = rng.row
             start_col = rng.column
+            untexted = 0
             for r_idx, row in enumerate(values):
                 for c_idx, val in enumerate(row):
                     cell = sheet.cells(start_row + r_idx, start_col + c_idx)
                     if isinstance(val, str) and val.startswith("="):
+                        untexted += _untext(cell.api)
                         cell.formula = val
+                        _untext(cell.api)  # Excel copies a Text precedent's format back
                     else:
                         cell.value = val
-        else:
-            rng.value = values
+            return {"success": True, "address": rng.address, **_untext_note(untexted)}
+        rng.value = values
         return {"success": True, "address": rng.address}
 
     def range_fill_formula(self, sheet_name: str, address: str, formula: str) -> dict:
@@ -520,11 +562,18 @@ class ExcelController:
         if not formula.startswith("="):
             raise ExcelError("Formula must start with '='.")
 
+        untexted = _untext(rng.api)
         first_cell = rng[0, 0]
         first_cell.formula = formula
         if rng.rows.count > 1 or rng.columns.count > 1:
             first_cell.api.AutoFill(Destination=rng.api)
-        return {"success": True, "address": rng.address, "formula": formula}
+        _untext(rng.api)  # Excel copies a Text precedent's format back onto the formula
+        return {
+            "success": True,
+            "address": rng.address,
+            "formula": formula,
+            **_untext_note(untexted),
+        }
 
     def range_read_formulas(self, sheet_name: str, address: str) -> dict:
         """
@@ -1102,19 +1151,9 @@ class ExcelController:
             used = sheet.used_range
             top = used.last_cell.top + used.last_cell.height + 10
 
-        shape = sheet_api.Shapes.AddChart(
-            XlChartType=ct,
-            Left=left,
-            Top=top,
-            Width=width,
-            Height=height,
-        )
-        chart = shape.Chart
-
-        # Set source data
         full_addr = f"'{sheet_name}'!{source_range}" if "!" not in source_range else source_range
         source_rng = self._app.api.Range(full_addr)
-        chart.SetSourceData(source_rng)
+        shape = self._add_chart(sheet_api, ct, (left, top, width, height), source_rng, full_addr)
 
         if chart_name:
             shape.Name = chart_name
@@ -1152,15 +1191,77 @@ class ExcelController:
             used = sheet.used_range
             top = used.last_cell.top + used.last_cell.height + 10
 
-        shape = sheet.api.Shapes.AddChart(
-            XlChartType=ct, Left=left, Top=top, Width=width, Height=height
+        shape = self._add_chart(
+            sheet.api, ct, (left, top, width, height), lo.Range, f"table {table_name}"
         )
-        shape.Chart.SetSourceData(lo.Range)
 
         if chart_name:
             shape.Name = chart_name
 
         return {"success": True, "name": shape.Name, "chart_type": chart_type}
+
+    def _add_chart(self, sheet_api, chart_type: int, box: tuple, source, label: str):
+        """Add a chart on `sheet_api` plotting `source`; never leaves an empty chart behind.
+
+        Shapes.AddChart charts the sheet's selection: when that sits inside a
+        pivot table Excel makes a PivotChart, which then rejects SetSourceData
+        with a bare "Exception occurred.". So point the selection at the source
+        (or off every pivot) first, and put the user's selection back after.
+        """
+        left, top, width, height = box
+        restore = self._select_for_chart(sheet_api, source)
+        shape = None
+        try:
+            shape = sheet_api.Shapes.AddChart(
+                XlChartType=chart_type, Left=left, Top=top, Width=width, Height=height
+            )
+            shape.Chart.SetSourceData(source)
+        except Exception as exc:
+            if shape is not None:
+                try:
+                    shape.Delete()
+                except Exception:  # noqa: BLE001
+                    pass
+            raise ExcelError(f"Excel could not chart {label}: {com_message(exc)}") from exc
+        finally:
+            restore()
+        return shape
+
+    def _select_for_chart(self, sheet_api, source):
+        """Select `source` (or a cell clear of the used range) on `sheet_api`.
+
+        Returns a callable that puts back the previous active sheet and
+        selection. Best effort: if Excel refuses (another workbook is active,
+        a dialog is open) the chart is attempted with the selection as is.
+        """
+        app = self._app.api
+        try:
+            prev_sheet = app.ActiveSheet
+            prev_sel = app.Selection
+        except Exception:  # noqa: BLE001
+            prev_sheet = prev_sel = None
+        try:
+            sheet_api.Activate()
+            if source.Worksheet.Name == sheet_api.Name and source.Worksheet.Parent.Name == (
+                sheet_api.Parent.Name
+            ):
+                source.Select()
+            else:
+                used = sheet_api.UsedRange  # pivots live inside the used range
+                sheet_api.Cells(used.Row, used.Column + used.Columns.Count).Select()
+        except Exception:  # noqa: BLE001
+            pass
+
+        def restore() -> None:
+            try:
+                if prev_sheet is not None:
+                    prev_sheet.Activate()
+                if prev_sel is not None:
+                    prev_sel.Select()
+            except Exception:  # noqa: BLE001
+                pass
+
+        return restore
 
     def chart_set_title(self, chart_name: str, title: str) -> dict:
         """Set or update a chart's title."""
@@ -1246,7 +1347,20 @@ class ExcelController:
         _, shape = self._find_chart_shape(chart_name)
         full_addr = f"'{sheet_name}'!{source_range}" if "!" not in source_range else source_range
         source_rng = self._app.api.Range(full_addr)
-        shape.Chart.SetSourceData(source_rng)
+        try:
+            pivot = shape.Chart.PivotLayout  # None unless it's a PivotChart
+            pivot_name = pivot.PivotTable.Name if pivot is not None else None
+        except Exception:  # noqa: BLE001
+            pivot_name = None
+        if pivot_name:
+            raise ExcelError(
+                f"chart {chart_name!r} is a PivotChart of pivot table {pivot_name!r}; its data "
+                "can't be set to a range. Delete it and create_chart from the range instead."
+            )
+        try:
+            shape.Chart.SetSourceData(source_rng)
+        except Exception as exc:
+            raise ExcelError(f"Excel could not chart {full_addr}: {com_message(exc)}") from exc
         return {"success": True}
 
     def chart_move(
@@ -1616,7 +1730,9 @@ class ExcelController:
     def calc_calculate(self, scope: str = "workbook", sheet_name: str | None = None) -> dict:
         """Force recalculation. scope: 'workbook', 'sheet', 'app'."""
         if scope == "workbook":
-            self.book.api.Calculate()
+            # Excel's Workbook has no Calculate method; Application.Calculate
+            # recalculates every open workbook (formulas may span books anyway).
+            self._app.api.Calculate()
         elif scope == "sheet" and sheet_name:
             self.book.sheets[sheet_name].api.Calculate()
         elif scope == "app":

@@ -373,3 +373,31 @@ def test_failed_batch_hint_says_not_to_resend_everything(monkeypatch, calls):
 def test_save_as_is_refused_without_save_dirs(tmp_path):
     result = _call("ppt_write", {"command": "save_as", "path": str(tmp_path / "a.pptx")})
     assert json.loads(result.content[0].text)["error"]["code"] == "path_not_allowed"
+
+
+# -- status with nothing open is an answer, not an error ---------------------------
+
+
+def _not_running(**kw):
+    raise PowerPointNotRunningError("PowerPoint is not running")
+
+
+def test_status_with_powerpoint_closed(monkeypatch):
+    monkeypatch.setattr(service, "get_app", _not_running)
+    out = PowerPointService(runner=InlineRunner()).read("status")
+    assert out["presentations"] == [] and out["powerpoint_running"] is False
+    assert 'ppt_write(command="new")' in out["next"]
+
+
+def test_status_with_powerpoint_open_but_empty(monkeypatch):
+    monkeypatch.setattr(service, "get_app", lambda **kw: object())
+    monkeypatch.setattr(service, "presentations", lambda app: [])
+    out = PowerPointService(runner=InlineRunner()).read("status")
+    assert out["presentations"] == [] and out["powerpoint_running"] is True
+
+
+def test_not_found_hints_offer_new():
+    from office_mcp.ppt.tools import _HINTS
+
+    assert 'ppt_write(command="new")' in _HINTS["presentation_not_found"]
+    assert 'ppt_write(command="new")' in _HINTS["powerpoint_not_running"]

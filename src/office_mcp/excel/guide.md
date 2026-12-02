@@ -20,6 +20,7 @@ on the active workbook unless you pass `workbook` (its file name, as listed by
 | `sheets` | | each sheet's name, index, visibility, used range |
 | `used_range` | sheet | the real data extent (ignores cleared cells) |
 | `read` | sheet, range, formulas | values as rows; `formulas=true` adds the formulas. Omit `range` for the used range. At most 20,000 cells per call |
+| `format` | sheet, **range** | formatting as displayed, table styles and conditional formats included, using the `format` op's field names. Only non-default values: `all` is what every cell shares, `cells` lists the blocks that differ. Unlisted means default. Past 2,000 mixed cells, `truncated.rest` is the range to read next |
 | `find` | **text**, sheet, range, match_case, whole_cell, limit | every matching cell (value or formula), across all sheets unless `sheet` is given |
 | `summary` | sheet, **range** | count, sum, min, max, average, median, computed by Excel |
 | `tables` | | tables with their sheet, range, columns and style |
@@ -49,7 +50,7 @@ next `excel_exec` on that workbook, and writes no file.
 | Op | Fields | Notes |
 |---|---|---|
 | `write` | **range**, **values**, sheet | `values` is rows (`[[1, 2], [3, 4]]`), one row (`[1, 2]`) or one value. Written from the range's top-left cell. Strings starting with `=` are formulas |
-| `fill_formula` | **range**, **formula**, sheet | puts the formula in the first cell and fills it across the range, so references adjust row by row |
+| `fill_formula` | **range**, **formula**, sheet | puts the formula in the first cell and fills it across the range, so references adjust row by row. Text-formatted cells (common after a CSV import) are set to General first, or the formula would stay text; the result says so in `note` |
 | `clear` | **range**, sheet, contents_only | `contents_only=true` keeps the formatting |
 | `replace` | **find**, **text**, sheet, range | find and replace inside cells; the whole sheet without `range` |
 | `sort` | **range**, sheet, key_column, ascending, has_header, custom_order | `key_column` is 1-based within the range |
@@ -136,7 +137,8 @@ next `excel_exec` on that workbook, and writes no file.
 Renders a range (default: the sheet's used range) as PNG, as it would print,
 with gridlines and row and column headings so you can read addresses off it.
 Wide ranges fit one page wide; long ones run to more pages. Use it to check
-layout, formatting and charts after an edit.
+layout and charts after an edit. To check formatting (bold, fills, number
+formats), `excel_read(command="format")` is cheaper than an image.
 
 ## Files: `excel_write`
 

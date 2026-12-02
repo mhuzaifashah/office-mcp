@@ -37,6 +37,7 @@ ReadCommand = Literal[
     "sheets",
     "used_range",
     "read",
+    "format",
     "find",
     "summary",
     "tables",
@@ -58,8 +59,9 @@ _MORE_HINT = (
 
 _HINTS: dict[str, str] = {
     "excel_not_running": "Ask the user to start Excel and open their workbook, or open a file "
-    'with excel_write(command="open", path=...).',
-    "workbook_not_found": 'Call excel_read(command="status") for the names of open workbooks.',
+    'with excel_write(command="open", path=...) or create one with excel_write(command="new").',
+    "workbook_not_found": 'Call excel_read(command="status") for the names of open workbooks; '
+    'if none is open, use excel_write(command="open", path=...) or excel_write(command="new").',
     "excel_busy": "A dialog may be open in Excel, or a cell is being edited. Ask the user to "
     "close it or press Enter, then retry the same call.",
     "path_not_allowed": "Files are only written inside the folders the server was started "
@@ -421,7 +423,8 @@ Commands, with the fields they take:
 - Orient: status, sheets, used_range (sheet)
 - Cells: read (sheet, range, formulas) returns rows of values, at most 20,000 cells; \
 find (text, sheet, range, match_case, whole_cell, limit) every matching cell; \
-summary (sheet, range) count/sum/min/max/average/median
+summary (sheet, range) count/sum/min/max/average/median; \
+format (sheet, range) bold, fill, number format ... as displayed, cheaper than a snapshot
 - Objects: tables, table_data (table, visible_only), charts, pivots, pivot_fields (pivot), \
 names, calc_mode
 - guide: addressing and every excel_exec op. Read it once before your first edit.

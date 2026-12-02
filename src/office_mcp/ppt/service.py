@@ -14,7 +14,7 @@ from typing import Any
 from ..comthread import ComThread, Runner, call_timeout_from_env
 from ..paths import PathNotAllowed, SavePolicy, reject_nonlocal
 from .dispatch import com_message, dispatch_read, run_batch
-from .errors import PowerPointBusyError, PowerPointError, PptOpError
+from .errors import PowerPointBusyError, PowerPointError, PowerPointNotRunningError, PptOpError
 from .session import controller_for, find_presentation, get_app, presentations
 
 __all__ = ["OPEN_EXTENSIONS", "SAVE_FORMATS", "PowerPointService"]
@@ -22,6 +22,13 @@ __all__ = ["OPEN_EXTENSIONS", "SAVE_FORMATS", "PowerPointService"]
 OPEN_EXTENSIONS = (".pptx", ".pptm", ".ppt", ".potx", ".ppsx")
 SAVE_FORMATS = {".pptx": 24, ".pptm": 25}  # PpSaveAsFileType
 _PDF = 32  # ppSaveAsPDF
+
+# status with no presentation open is an answer, not an error.
+_NOTHING_OPEN: dict[str, Any] = {
+    "presentations": [],
+    "next": 'No presentation is open. Open one with ppt_write(command="open", path=...) '
+    'or create one with ppt_write(command="new").',
+}
 
 
 def _translate(exc: Exception) -> Exception:
@@ -101,7 +108,17 @@ class PowerPointService:
     # -- tools -------------------------------------------------------------------
 
     def read(self, command: str, *, presentation: str | None = None, **params: Any) -> Any:
-        return self._run(lambda: dispatch_read(find_presentation(presentation), command, params))
+        def job() -> Any:
+            if command == "status" and not presentation:
+                try:
+                    app = get_app()
+                except PowerPointNotRunningError:
+                    return _NOTHING_OPEN | {"powerpoint_running": False}
+                if not presentations(app):
+                    return _NOTHING_OPEN | {"powerpoint_running": True}
+            return dispatch_read(find_presentation(presentation), command, params)
+
+        return self._run(job)
 
     def exec(self, ops: list[dict[str, Any]], *, presentation: str | None = None) -> dict[str, Any]:
         return self._run(

@@ -42,9 +42,11 @@ _MORE_HINT = "Pass slide to read one slide at a time."
 
 _HINTS: dict[str, str] = {
     "powerpoint_not_running": "Ask the user to start PowerPoint and open their presentation, "
-    'or open a file with ppt_write(command="open", path=...).',
+    'or open a file with ppt_write(command="open", path=...) or create one with '
+    'ppt_write(command="new").',
     "presentation_not_found": 'Call ppt_read(command="status") for the names of open '
-    "presentations.",
+    'presentations; if none is open, use ppt_write(command="open", path=...) or '
+    'ppt_write(command="new").',
     "powerpoint_busy": "A dialog may be open in PowerPoint, or it is busy. Ask the user to "
     "close it, then retry the same call.",
     "path_not_allowed": "Files are only written inside the folders the server was started "

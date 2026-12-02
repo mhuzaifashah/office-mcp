@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .constants import CHART_TYPE_MAP
-from .controller import ExcelController, ExcelError
+from .controller import ExcelController, ExcelError, com_message
 from .errors import ExcelOpError, NotFoundError
 from .restore import RestorePoint, note_op, note_rename
 from .session import controller_for, open_books
@@ -40,16 +40,6 @@ _CHART_TYPE_NAMES = {v: k for k, v in CHART_TYPE_MAP.items()}
 
 
 # -- small helpers ---------------------------------------------------------------
-
-
-def com_message(exc: BaseException) -> str:
-    """Excel's own description of a COM error, else the exception text."""
-    args = getattr(exc, "args", ())
-    if len(args) >= 3 and isinstance(args[2], tuple) and len(args[2]) >= 3 and args[2][2]:
-        return str(args[2][2]).strip()
-    if len(args) >= 2 and isinstance(args[1], str):
-        return args[1]
-    return str(exc)
 
 
 def _is_com_error(exc: BaseException) -> bool:
@@ -180,6 +170,148 @@ def _read(book: Any, p: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# -- format read -------------------------------------------------------------------
+
+_MAX_FORMAT_CELLS = 2_000
+_XL_NONE = -4142
+_H_ALIGN = {1: "general", -4131: "left", -4108: "center", -4152: "right", 5: "fill",
+            -4130: "justify", 7: "center_across", -4117: "distributed"}  # fmt: skip
+_V_ALIGN = {-4160: "top", -4108: "center", -4107: "bottom", -4130: "justify", -4117: "distributed"}
+
+
+def _hex(bgr: Any) -> str:
+    n = int(bgr)
+    return f"#{n & 0xFF:02X}{(n >> 8) & 0xFF:02X}{(n >> 16) & 0xFF:02X}"
+
+
+def _fill(df: Any) -> Any:
+    idx = df.Interior.ColorIndex  # None when mixed; Interior.Color is 0 then, not None
+    if idx is None:
+        return _MIXED
+    return None if idx == _XL_NONE else _hex(df.Interior.Color)
+
+
+def _font_color(df: Any) -> Any:
+    color = df.Font.Color
+    return _MIXED if color is None else _hex(color)
+
+
+_MIXED = object()
+
+# key -> (read from a DisplayFormat, default). Keys match the `format` op's fields.
+_FORMAT_PROPS: dict[str, tuple[Callable[[Any], Any], Any]] = {
+    "bold": (lambda d: d.Font.Bold, False),
+    "italic": (lambda d: d.Font.Italic, False),
+    "font": (lambda d: d.Font.Name, None),  # default: the Normal style's font
+    "font_size": (lambda d: d.Font.Size, None),
+    "font_color": (_font_color, "#000000"),
+    "fill": (_fill, None),
+    "number_format": (lambda d: d.NumberFormat, "General"),
+    "align": (lambda d: _H_ALIGN.get(d.HorizontalAlignment, d.HorizontalAlignment), "general"),
+    "valign": (lambda d: _V_ALIGN.get(d.VerticalAlignment, d.VerticalAlignment), "bottom"),
+    "wrap": (lambda d: d.WrapText, False),
+}
+
+
+def _format_value(key: str, display: Any) -> Any:
+    raw = _FORMAT_PROPS[key][0](display)
+    if raw is None or raw is _MIXED:
+        return _MIXED
+    if key == "font_size":
+        return float(raw)
+    if key in ("bold", "italic", "wrap"):
+        return bool(raw)
+    return raw
+
+
+def _format(book: Any, p: dict[str, Any]) -> dict[str, Any]:
+    """Formatting as displayed (table styles and conditional formats included).
+
+    Only non-default values are listed. `all` holds what every cell shares;
+    `cells` lists blocks whose formatting differs, for the remaining keys.
+    """
+    ctrl = controller_for(book)
+    sheet = _sheet_name(ctrl, p.get("sheet"))
+    rng = ctrl._resolve_range(sheet, p["range"], clip_to_used=True)
+    api = rng.api
+    normal = book.api.Styles("Normal").Font
+    defaults = {k: d for k, (_, d) in _FORMAT_PROPS.items()}
+    defaults["font"] = str(normal.Name)
+    defaults["font_size"] = float(normal.Size)
+
+    shared: dict[str, Any] = {}
+    mixed: list[str] = []
+    whole = api.DisplayFormat
+    for key in _FORMAT_PROPS:
+        value = _format_value(key, whole)
+        if value is _MIXED:
+            mixed.append(key)
+        elif value != defaults[key]:
+            shared[key] = value
+    out: dict[str, Any] = {"sheet": sheet, "range": str(api.Address).replace("$", "")}
+    out["all"] = shared
+    if not mixed:
+        out["cells"] = []
+        return out
+
+    # Per-cell values of the mixed keys, then merge equal neighbours into blocks:
+    # runs along each row, then identical runs on consecutive rows. Past the cell
+    # budget, stop at a whole row and say which rows are left.
+    row0, col0 = int(api.Row), int(api.Column)
+    n_rows, n_cols = int(api.Rows.Count), int(api.Columns.Count)
+    if n_cols > _MAX_FORMAT_CELLS:
+        raise ExcelOpError(
+            f"{out['range']} is {n_cols:,} columns wide with mixed formatting; read at most "
+            f"{_MAX_FORMAT_CELLS:,} cells at a time (fewer columns)."
+        )
+    scan_rows = min(n_rows, _MAX_FORMAT_CELLS // n_cols)
+    runs: list[tuple[int, int, int, tuple]] = []  # (row, first col, last col, props)
+    for r in range(scan_rows):
+        prev: tuple | None = None
+        start = 0
+        for c in range(n_cols + 1):
+            if c < n_cols:
+                display = api.Cells(r + 1, c + 1).DisplayFormat
+                props = tuple(
+                    (k, v)
+                    for k in mixed
+                    if (v := _format_value(k, display)) != defaults[k] and v is not _MIXED
+                )
+            else:
+                props = None
+            if c and props != prev:
+                if prev:
+                    runs.append((r, start, c - 1, prev))
+                start = c
+            prev = props
+    blocks: list[list[Any]] = []  # [first row, last row, first col, last col, props]
+    for r, c1, c2, props in runs:
+        for b in blocks:
+            if b[1] == r - 1 and b[2] == c1 and b[3] == c2 and b[4] == props:
+                b[1] = r
+                break
+        else:
+            blocks.append([r, r, c1, c2, props])
+
+    def addr(r1: int, r2: int, c1: int, c2: int) -> str:
+        a = api.Worksheet.Range(
+            api.Worksheet.Cells(row0 + r1, col0 + c1), api.Worksheet.Cells(row0 + r2, col0 + c2)
+        )
+        return str(a.Address).replace("$", "")
+
+    out["cells"] = [{"range": addr(b[0], b[1], b[2], b[3]), **dict(b[4])} for b in blocks]
+    if scan_rows < n_rows:
+        rest = addr(scan_rows, n_rows - 1, 0, n_cols - 1)
+        out["truncated"] = {
+            "read": addr(0, scan_rows - 1, 0, n_cols - 1),
+            "rest": rest,
+            "note": f"cells lists the first {scan_rows * n_cols:,} cells only (the limit per "
+            f"call). If you need the rest, read format again with range {rest}. all covers "
+            "the whole range.",
+        }
+    return out
+
+
 def _find(book: Any, p: dict[str, Any]) -> dict[str, Any]:
     """Every cell whose value or formula contains `text` (up to `limit`)."""
     ctrl = controller_for(book)
@@ -275,6 +407,7 @@ READS: dict[str, ReadSpec] = {
     "sheets": ReadSpec(_sheets),
     "used_range": ReadSpec(_used_range, ("sheet",)),
     "read": ReadSpec(_read, ("sheet", "range", "formulas")),
+    "format": ReadSpec(_format, ("sheet", "range")),
     "find": ReadSpec(_find, ("text", "sheet", "range", "match_case", "whole_cell", "limit")),
     "summary": ReadSpec(_summary, ("sheet", "range")),
     "tables": ReadSpec(_tables),
@@ -289,6 +422,7 @@ READS: dict[str, ReadSpec] = {
 _READ_REQUIRED: dict[str, tuple[str, ...]] = {
     "find": ("text",),
     "summary": ("range",),
+    "format": ("range",),
     "table_data": ("table",),
     "pivot_fields": ("pivot",),
 }

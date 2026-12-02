@@ -23,6 +23,13 @@ __all__ = ["OPEN_EXTENSIONS", "SAVE_EXTENSIONS", "ExcelService"]
 OPEN_EXTENSIONS = (".xlsx", ".xlsm", ".xlsb", ".xls", ".csv", ".xltx", ".xltm")
 SAVE_EXTENSIONS = {".xlsx": 51, ".xlsm": 52, ".xlsb": 50}  # XlFileFormat
 
+# status with no workbook open is an answer, not an error.
+_NOTHING_OPEN: dict[str, Any] = {
+    "workbooks": [],
+    "next": 'No workbook is open. Open one with excel_write(command="open", path=...) '
+    'or create one with excel_write(command="new").',
+}
+
 
 def _translate(exc: Exception) -> Exception:
     """COM errors become `ExcelError` with Excel's own message."""
@@ -76,7 +83,12 @@ class ExcelService:
     # -- tools -------------------------------------------------------------------
 
     def read(self, command: str, *, workbook: str | None = None, **params: Any) -> Any:
-        return self._run(lambda: dispatch_read(find_book(workbook), command, params))
+        def job() -> Any:
+            if command == "status" and not workbook and not open_books():
+                return _NOTHING_OPEN | {"excel_running": bool(running_apps())}
+            return dispatch_read(find_book(workbook), command, params)
+
+        return self._run(job)
 
     def exec(self, ops: list[dict[str, Any]], *, workbook: str | None = None) -> dict[str, Any]:
         """Run a batch. A failed batch keeps a restore point until the next batch."""
