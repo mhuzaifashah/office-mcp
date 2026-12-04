@@ -1,0 +1,6 @@
+[project]
+name = "msoffice-mcp-bundle"
+version = "0.1.2"
+description = "Claude Desktop bundle for msoffice-mcp"
+requires-python = ">=3.13"
+dependencies = ["msoffice-mcp==0.1.2"]

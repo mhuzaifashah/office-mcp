@@ -110,7 +110,12 @@ the background on their own.
 <details>
 <summary>Claude Desktop</summary>
 
-Open Settings, then Developer, then Edit Config, and add the standard config
+The easiest way: download `msoffice-mcp.mcpb` from the
+[latest release](https://github.com/mhuzaifashah/office-mcp/releases/latest)
+and double-click it. Claude Desktop installs the server, including Python, and
+asks which folders it may save into. You don't need uv.
+
+Or open Settings, then Developer, then Edit Config, and add the standard config
 to `claude_desktop_config.json`. Restart Claude Desktop.
 
 </details>
@@ -445,3 +450,5 @@ You may use, change and redistribute it, including commercially. If you
 redistribute it or a modified version, keep the
 [NOTICE](https://github.com/mhuzaifashah/office-mcp/blob/main/NOTICE) file,
 which credits the author.
+
+<!-- mcp-name: io.github.mhuzaifashah/msoffice-mcp -->

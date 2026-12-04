@@ -1,0 +1,43 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.mhuzaifashah/msoffice-mcp",
+  "title": "Office (Word, Excel, PowerPoint)",
+  "description": "Edit the Word, Excel and PowerPoint documents open on your Windows PC, live, with undo.",
+  "repository": {
+    "url": "https://github.com/mhuzaifashah/office-mcp",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/mhuzaifashah/office-mcp",
+  "version": "0.1.2",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "msoffice-mcp",
+      "version": "0.1.2",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "named",
+          "name": "--save-dir",
+          "description": "Folder saves and PDF exports may write into. Repeat for more. Without it, saving is off.",
+          "format": "filepath",
+          "isRequired": false,
+          "isRepeated": true
+        }
+      ]
+    },
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/mhuzaifashah/office-mcp/releases/download/v0.1.2/msoffice-mcp.mcpb",
+      "version": "0.1.2",
+      "fileSha256": "cd378759f39ec9756278c596306a0f31a619818d9fc383b729975c341589846a",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "manifest_version": "0.4",
+  "name": "msoffice-mcp",
+  "display_name": "Office (Word, Excel, PowerPoint)",
+  "version": "0.1.2",
+  "description": "Work in the Word, Excel and PowerPoint documents open on your Windows PC.",
+  "long_description": "Lets Claude read and edit the documents you have open in desktop Word, Excel and PowerPoint, live: you watch the changes appear. Word and PowerPoint edits are one Ctrl+Z each; a failed Excel batch can be restored. Claude can render pages and slides as images to check its work. It never saves on its own, and saves and PDF exports only go into the folders you allow below.",
+  "author": {
+    "name": "Muhammad Huzaifa",
+    "url": "https://github.com/mhuzaifashah"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mhuzaifashah/office-mcp"
+  },
+  "homepage": "https://github.com/mhuzaifashah/office-mcp",
+  "documentation": "https://github.com/mhuzaifashah/office-mcp/blob/main/docs/tool-reference.md",
+  "support": "https://github.com/mhuzaifashah/office-mcp/issues",
+  "license": "Apache-2.0",
+  "keywords": ["word", "excel", "powerpoint", "office", "microsoft", "documents", "windows"],
+  "server": {
+    "type": "uv",
+    "entry_point": "src/server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${__dirname}",
+        "src/server.py",
+        "--save-dirs",
+        "${user_config.save_dirs}"
+      ],
+      "env": {
+        "OFFICE_MCP_READ_ONLY": "${user_config.read_only}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "word_read", "description": "Read the open Word document: outline, text, tables, comments, find, the guide" },
+    { "name": "word_exec", "description": "Edit the Word document with a batch of ops, applied as one undo step" },
+    { "name": "word_snapshot", "description": "Render Word pages as images" },
+    { "name": "word_write", "description": "Open, save, save as, export PDF, Track Changes" },
+    { "name": "excel_read", "description": "Read open Excel workbooks: cells, formatting, tables, charts, pivots" },
+    { "name": "excel_exec", "description": "Edit the workbook with a batch of ops; a failed batch can be restored" },
+    { "name": "excel_snapshot", "description": "Render an Excel range as an image" },
+    { "name": "excel_write", "description": "Open, create, save, export PDF, restore after a failed batch" },
+    { "name": "ppt_read", "description": "Read open PowerPoint presentations: slides, shapes, text, notes" },
+    { "name": "ppt_exec", "description": "Edit the presentation with a batch of ops, applied as one undo step" },
+    { "name": "ppt_snapshot", "description": "Render slides as images, with shape ids labelled" },
+    { "name": "ppt_write", "description": "Open, create, save, export PDF" }
+  ],
+  "user_config": {
+    "save_dirs": {
+      "type": "directory",
+      "title": "Folders Claude may save into",
+      "description": "Saves and PDF exports are only allowed inside these folders. Leave empty to turn saving off (Claude can still read and edit open documents).",
+      "multiple": true,
+      "required": false
+    },
+    "read_only": {
+      "type": "boolean",
+      "title": "Read only",
+      "description": "Only offer tools that never change a document or file.",
+      "default": false,
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": ["win32"],
+    "runtimes": {
+      "python": ">=3.13"
+    }
+  }
+}
